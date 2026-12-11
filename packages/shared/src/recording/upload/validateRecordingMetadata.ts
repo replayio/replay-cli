@@ -32,10 +32,13 @@ export async function validateRecordingMetadata(recording: LocalRecording): Prom
   };
 }
 
+type RecordingTitleSources = {
+  host: string | undefined;
+  // Unvalidated JSON from the recording log
+  title: unknown;
+};
+
 // A runtime/user-provided `title` wins over the `host` derived from `uri`/`argv`.
-function getRecordingTitle({
-  host,
-  title,
-}: Pick<LocalRecording["metadata"], "host" | "title">): string {
-  return title || host || "";
+function getRecordingTitle({ host, title }: RecordingTitleSources): string {
+  return typeof title === "string" && title !== "" ? title : host ?? "";
 }
