@@ -1,5 +1,11 @@
 # @replayio/cypress
 
+## 3.1.8
+
+### Patch Changes
+
+- [#668](https://github.com/replayio/replay-cli/pull/668) [`678727a`](https://github.com/replayio/replay-cli/commit/678727a2dcd0fa60d577be8b43305305aa735fd3) Thanks [@Domiii](https://github.com/Domiii)! - Use the `title` from recording metadata as the uploaded recording title; derive it from the URL or command line only when no title is set. Test reporter uploads are now titled with the spec path (Cypress) or the test title (Playwright, Jest).
+
 ## 3.1.7
 
 ### Patch Changes
