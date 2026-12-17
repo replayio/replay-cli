@@ -1,4 +1,5 @@
 import { retryWithExponentialBackoff } from "@replay-cli/shared/async/retryOnFailure";
+import { getAuthInfo } from "@replay-cli/shared/authentication/getAuthInfo";
 import { queryGraphQL } from "@replay-cli/shared/graphql/queryGraphQL";
 import { logError, logInfo } from "@replay-cli/shared/logger";
 import {
@@ -247,7 +248,8 @@ export default class ReplayReporter<
   private _filter?: (r: RecordingEntry<TRecordingMetadata>) => boolean;
   private _minimizeUploads = false;
   private _uploadableResults: Map<string, UploadableTestResult<TRecordingMetadata>> = new Map();
-  private _testRunShardIdPromise: Promise<TestRunPendingWork> | null = null;
+  private _testRunShardIdPromise: Promise<TestRunPendingWork | undefined> | null = null;
+  private _testRunRequiresTeamApiKey = false;
   private _uploadStatusThreshold: UploadStatusThresholdInternal = "none";
   private _uploadWorker: UploadWorker | undefined;
   private _uploadedRecordings = new Set<string>();
@@ -476,8 +478,24 @@ export default class ReplayReporter<
     // Don't even record test metadata yet unless/until a test is run with the Replay browser (see onTestBegin)
   }
 
-  private async _startTestRunShard(): Promise<TestRunPendingWork> {
+  private async _isUserApiKey(apiKey: string) {
+    try {
+      return (await getAuthInfo(apiKey)).type === "user";
+    } catch (error) {
+      // API keys with limited scopes can fail this lookup and still be allowed to create test runs
+      logError("IsUserApiKey:AuthInfoQueryFailed", { error });
+      return false;
+    }
+  }
+
+  private async _startTestRunShard(apiKey: string): Promise<TestRunPendingWork | undefined> {
     logInfo("StartTestRunShard:Started");
+
+    if (await this._isUserApiKey(apiKey)) {
+      logInfo("StartTestRunShard:SkippedForUserApiKey");
+      this._testRunRequiresTeamApiKey = true;
+      return;
+    }
 
     let metadata: any = {};
     try {
@@ -528,10 +546,16 @@ export default class ReplayReporter<
             clientKey: this.baseTestRunId,
             testRun,
           },
-          this._apiKey
+          apiKey
         );
 
         if (resp.errors) {
+          if (resp.errors.some((error: any) => error.extensions?.code === "FORBIDDEN")) {
+            logInfo("StartTestRunShard:Forbidden", { errors: resp.errors.map(getErrorMessage) });
+            this._testRunRequiresTeamApiKey = true;
+            return;
+          }
+
           return {
             type: "test-run",
             error: createGraphqlError("CreateTestRunShard", resp.errors),
@@ -698,7 +722,7 @@ export default class ReplayReporter<
     if (this._apiKey && !this._testRunShardIdPromise) {
       // This method won't be called until a test is run with the Replay browser
       // We shouldn't save any test metadata until that happens
-      this._testRunShardIdPromise = this._startTestRunShard();
+      this._testRunShardIdPromise = this._startTestRunShard(this._apiKey);
       this._pendingWork.push(this._testRunShardIdPromise);
     }
 
@@ -1209,6 +1233,12 @@ export default class ReplayReporter<
       output.push("\n❌ We encountered some unexpected errors creating your tests on replay.io");
       output.push(...logPendingWorkErrors(errors["test-run-tests"]));
       output.push(...logPendingWorkErrors(errors["test-run"]));
+    }
+
+    if (this._testRunRequiresTeamApiKey) {
+      output.push(
+        "\nThis run was not added to the Replay test dashboard because that requires a team API key. Recordings are not affected."
+      );
     }
 
     let numCrashed = 0;
