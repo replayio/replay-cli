@@ -1,5 +1,11 @@
 # @replayio/cypress
 
+## 3.1.9
+
+### Patch Changes
+
+- [#670](https://github.com/replayio/replay-cli/pull/670) [`9c4349f`](https://github.com/replayio/replay-cli/commit/9c4349f70f4897547f77bf1cef84cb867024c758) Thanks [@Andarist](https://github.com/Andarist)! - Skip test run requests when the reporter uses a personal API key. Test runs require a team API key, so every run with a personal key reported an error even though its recordings uploaded fine.
+
 ## 3.1.8
 
 ### Patch Changes
