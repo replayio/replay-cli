@@ -19,6 +19,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { v4 as uuid } from "uuid";
 import { getAccessToken } from "./getAccessToken";
+import { isPersonalApiKey } from "./isPersonalApiKey";
 import { getErrorMessage } from "./legacy-cli/error";
 import { listAllRecordings } from "./legacy-cli/listAllRecordings";
 import { log } from "./logging";
@@ -293,6 +294,11 @@ export default class ReplayReporter<
 
   setApiKey(apiKey: string) {
     this._apiKey = apiKey;
+  }
+
+  // Test runs belong to a team, so the API rejects personal API keys
+  private _canReportTestRun() {
+    return !!this._apiKey && !isPersonalApiKey(this._apiKey);
   }
 
   private _getResultFromResultCounts(resultCounts: TestRun["resultCounts"]): TestResult {
@@ -695,7 +701,7 @@ export default class ReplayReporter<
   onTestBegin(metadataFilePath?: string, testExecutionId?: string) {
     logInfo("OnTestBegin:Started", { testExecutionId });
 
-    if (this._apiKey && !this._testRunShardIdPromise) {
+    if (this._canReportTestRun() && !this._testRunShardIdPromise) {
       // This method won't be called until a test is run with the Replay browser
       // We shouldn't save any test metadata until that happens
       this._testRunShardIdPromise = this._startTestRunShard();
@@ -927,7 +933,7 @@ export default class ReplayReporter<
         } satisfies TestRunTestInputModel;
       });
 
-      if (this._apiKey) {
+      if (this._canReportTestRun()) {
         this._pendingWork.push(this._addTestsToShard(testInputs));
       } else {
         logInfo("EnqueuePostTestWork:WillSkipAddTests");
@@ -1172,7 +1178,7 @@ export default class ReplayReporter<
       completedWork.push(...(await Promise.allSettled(pendingWork)));
     }
 
-    if (this._apiKey) {
+    if (this._canReportTestRun()) {
       const postSettledWork = await Promise.allSettled([this._completeTestRunShard()]);
       completedWork.push(...postSettledWork);
     } else {
