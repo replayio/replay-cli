@@ -550,12 +550,6 @@ export default class ReplayReporter<
         );
 
         if (resp.errors) {
-          if (resp.errors.some((error: any) => error.extensions?.code === "FORBIDDEN")) {
-            logInfo("StartTestRunShard:Forbidden", { errors: resp.errors.map(getErrorMessage) });
-            this._testRunRequiresTeamApiKey = true;
-            return;
-          }
-
           return {
             type: "test-run",
             error: createGraphqlError("CreateTestRunShard", resp.errors),
