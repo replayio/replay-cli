@@ -19,6 +19,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { v4 as uuid } from "uuid";
 import { getAccessToken } from "./getAccessToken";
+import { isPersonalApiKey } from "./isPersonalApiKey";
 import { getErrorMessage } from "./legacy-cli/error";
 import { listAllRecordings } from "./legacy-cli/listAllRecordings";
 import { log } from "./logging";
@@ -182,11 +183,6 @@ function createGraphqlError(operation: string, errors: any) {
   return new Error(`GraphQL request for ${operation} failed (${errorMessages.join(", ")})`);
 }
 
-// Replay generates personal API keys with the `ruk_` prefix and team API keys with `rwk_`
-function isPersonalApiKey(apiKey: string) {
-  return apiKey.trim().startsWith("ruk_");
-}
-
 function isNonNullable<T>(arg: T) {
   return arg !== null && arg !== undefined;
 }
@@ -253,7 +249,6 @@ export default class ReplayReporter<
   private _minimizeUploads = false;
   private _uploadableResults: Map<string, UploadableTestResult<TRecordingMetadata>> = new Map();
   private _testRunShardIdPromise: Promise<TestRunPendingWork> | null = null;
-  private _testRunRequiresTeamApiKey = false;
   private _uploadStatusThreshold: UploadStatusThresholdInternal = "none";
   private _uploadWorker: UploadWorker | undefined;
   private _uploadedRecordings = new Set<string>();
@@ -299,6 +294,11 @@ export default class ReplayReporter<
 
   setApiKey(apiKey: string) {
     this._apiKey = apiKey;
+  }
+
+  // Test runs belong to a team, so the API rejects personal API keys
+  private _canReportTestRun() {
+    return !!this._apiKey && !isPersonalApiKey(this._apiKey);
   }
 
   private _getResultFromResultCounts(resultCounts: TestRun["resultCounts"]): TestResult {
@@ -701,16 +701,11 @@ export default class ReplayReporter<
   onTestBegin(metadataFilePath?: string, testExecutionId?: string) {
     logInfo("OnTestBegin:Started", { testExecutionId });
 
-    if (this._apiKey && !this._testRunShardIdPromise) {
+    if (this._canReportTestRun() && !this._testRunShardIdPromise) {
       // This method won't be called until a test is run with the Replay browser
       // We shouldn't save any test metadata until that happens
-      if (isPersonalApiKey(this._apiKey)) {
-        logInfo("OnTestBegin:SkippedTestRunForPersonalApiKey");
-        this._testRunRequiresTeamApiKey = true;
-      } else {
-        this._testRunShardIdPromise = this._startTestRunShard();
-        this._pendingWork.push(this._testRunShardIdPromise);
-      }
+      this._testRunShardIdPromise = this._startTestRunShard();
+      this._pendingWork.push(this._testRunShardIdPromise);
     }
 
     this._errors = [];
@@ -938,7 +933,7 @@ export default class ReplayReporter<
         } satisfies TestRunTestInputModel;
       });
 
-      if (this._apiKey) {
+      if (this._canReportTestRun()) {
         this._pendingWork.push(this._addTestsToShard(testInputs));
       } else {
         logInfo("EnqueuePostTestWork:WillSkipAddTests");
@@ -1183,7 +1178,7 @@ export default class ReplayReporter<
       completedWork.push(...(await Promise.allSettled(pendingWork)));
     }
 
-    if (this._apiKey) {
+    if (this._canReportTestRun()) {
       const postSettledWork = await Promise.allSettled([this._completeTestRunShard()]);
       completedWork.push(...postSettledWork);
     } else {
@@ -1220,12 +1215,6 @@ export default class ReplayReporter<
       output.push("\n❌ We encountered some unexpected errors creating your tests on replay.io");
       output.push(...logPendingWorkErrors(errors["test-run-tests"]));
       output.push(...logPendingWorkErrors(errors["test-run"]));
-    }
-
-    if (this._testRunRequiresTeamApiKey) {
-      output.push(
-        "\nThis run was not added to the Replay test dashboard because that requires a team API key. Recordings are not affected."
-      );
     }
 
     let numCrashed = 0;

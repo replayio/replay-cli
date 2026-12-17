@@ -4,4 +4,4 @@
 "@replayio/playwright": patch
 ---
 
-Skip creating a test run when the reporter uses a personal API key. Only team API keys can create test runs, so every run with a personal key reported an error even though its recordings uploaded fine.
+Skip test run requests when the reporter uses a personal API key. Test runs require a team API key, so every run with a personal key reported an error even though its recordings uploaded fine.

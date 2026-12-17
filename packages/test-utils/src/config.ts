@@ -1,5 +1,6 @@
 import { logError, logInfo } from "@replay-cli/shared/logger";
 import fetch from "node-fetch";
+import { isPersonalApiKey } from "./isPersonalApiKey";
 import { getErrorMessage } from "./legacy-cli/error";
 import { warn } from "./logging";
 
@@ -31,6 +32,11 @@ async function queryGraphqlEndpoint(apiKey: string, name: string, query: string,
 }
 
 async function fetchWorkspaceConfig(apiKey: string) {
+  if (isPersonalApiKey(apiKey)) {
+    // These settings belong to a team and a personal API key is not tied to one
+    return { env: {} };
+  }
+
   try {
     const json = await queryGraphqlEndpoint(
       apiKey,
