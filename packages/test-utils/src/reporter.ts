@@ -1,5 +1,4 @@
 import { retryWithExponentialBackoff } from "@replay-cli/shared/async/retryOnFailure";
-import { getAuthInfo } from "@replay-cli/shared/authentication/getAuthInfo";
 import { queryGraphQL } from "@replay-cli/shared/graphql/queryGraphQL";
 import { logError, logInfo } from "@replay-cli/shared/logger";
 import {
@@ -183,6 +182,11 @@ function createGraphqlError(operation: string, errors: any) {
   return new Error(`GraphQL request for ${operation} failed (${errorMessages.join(", ")})`);
 }
 
+// Replay generates personal API keys with the `ruk_` prefix and team API keys with `rwk_`
+function isPersonalApiKey(apiKey: string) {
+  return apiKey.trim().startsWith("ruk_");
+}
+
 function isNonNullable<T>(arg: T) {
   return arg !== null && arg !== undefined;
 }
@@ -248,7 +252,7 @@ export default class ReplayReporter<
   private _filter?: (r: RecordingEntry<TRecordingMetadata>) => boolean;
   private _minimizeUploads = false;
   private _uploadableResults: Map<string, UploadableTestResult<TRecordingMetadata>> = new Map();
-  private _testRunShardIdPromise: Promise<TestRunPendingWork | undefined> | null = null;
+  private _testRunShardIdPromise: Promise<TestRunPendingWork> | null = null;
   private _testRunRequiresTeamApiKey = false;
   private _uploadStatusThreshold: UploadStatusThresholdInternal = "none";
   private _uploadWorker: UploadWorker | undefined;
@@ -478,24 +482,8 @@ export default class ReplayReporter<
     // Don't even record test metadata yet unless/until a test is run with the Replay browser (see onTestBegin)
   }
 
-  private async _isUserApiKey(apiKey: string) {
-    try {
-      return (await getAuthInfo(apiKey)).type === "user";
-    } catch (error) {
-      // API keys with limited scopes can fail this lookup and still be allowed to create test runs
-      logError("IsUserApiKey:AuthInfoQueryFailed", { error });
-      return false;
-    }
-  }
-
-  private async _startTestRunShard(apiKey: string): Promise<TestRunPendingWork | undefined> {
+  private async _startTestRunShard(): Promise<TestRunPendingWork> {
     logInfo("StartTestRunShard:Started");
-
-    if (await this._isUserApiKey(apiKey)) {
-      logInfo("StartTestRunShard:SkippedForUserApiKey");
-      this._testRunRequiresTeamApiKey = true;
-      return;
-    }
 
     let metadata: any = {};
     try {
@@ -546,7 +534,7 @@ export default class ReplayReporter<
             clientKey: this.baseTestRunId,
             testRun,
           },
-          apiKey
+          this._apiKey
         );
 
         if (resp.errors) {
@@ -716,8 +704,13 @@ export default class ReplayReporter<
     if (this._apiKey && !this._testRunShardIdPromise) {
       // This method won't be called until a test is run with the Replay browser
       // We shouldn't save any test metadata until that happens
-      this._testRunShardIdPromise = this._startTestRunShard(this._apiKey);
-      this._pendingWork.push(this._testRunShardIdPromise);
+      if (isPersonalApiKey(this._apiKey)) {
+        logInfo("OnTestBegin:SkippedTestRunForPersonalApiKey");
+        this._testRunRequiresTeamApiKey = true;
+      } else {
+        this._testRunShardIdPromise = this._startTestRunShard();
+        this._pendingWork.push(this._testRunShardIdPromise);
+      }
     }
 
     this._errors = [];
